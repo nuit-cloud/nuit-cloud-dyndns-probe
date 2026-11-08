@@ -63,6 +63,14 @@ invalidated token.
 | `IP_ECHO_URL`             | no       | `https://api.ipify.org`     | Where to ask "what's my public IP" — swap for a self-hosted echo if you'd rather not call out to a third party. |
 | `CHECK_INTERVAL_SECONDS`  | no       | `300`                        | How often to check and (if changed) report.                            |
 | `PROBE_VERSION`           | no       | baked into the image (`dev` for a local build) | Sent as `X-Probe-Version` on every call so the platform can show which build is running. Informational only. |
+| `PROBE_MACHINE_NAME`      | no       | the container's hostname     | The machine's name as shown in the portal. A container's hostname is only its id, so set this to something readable. |
+| `ROUTE_TARGET`            | no       | `1.1.1.1`                    | Where to trace the route towards, to show the way out to the internet. Any address that is not on this network. |
+| `ROUTE_MAX_HOPS`          | no       | `12`                         | How many hops of the trace to follow. |
+| `ROUTE_TRACE`             | no       | `on`                         | `off` skips the trace; the rest of what the probe reports about itself is still sent. |
+
+## What it reports about itself
+
+Beside the public IP, every report carries best-effort facts the portal shows on the probe's page: the machine name, the probe's address on its own network, its default gateway and interface, and the hops of a traceroute to `ROUTE_TARGET` (a hop that does not answer is shown as such). All of it is informational, none of it is a secret, and anything the probe cannot find is simply left out; the platform ignores what it does not recognise, so this never stops a report. Inside a container the route is the one seen from the container's network, so a bridge or NAT hop may show before the real gateway.
 
 ## How it decides whether to update anything
 

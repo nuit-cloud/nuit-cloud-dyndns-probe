@@ -46,6 +46,56 @@ log() {
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1"
 }
 
+# What to trace the way out to the internet towards (any address that is not on this network), how many hops to follow,
+# and how long to wait for each. ROUTE_TRACE=off skips the trace; the rest of the report is still sent.
+ROUTE_TARGET="${ROUTE_TARGET:-1.1.1.1}"
+ROUTE_MAX_HOPS="${ROUTE_MAX_HOPS:-12}"
+ROUTE_TRACE="${ROUTE_TRACE:-on}"
+# The machine's own name as shown in the portal. A container's hostname is only its id, so set this where it matters.
+PROBE_MACHINE_NAME="${PROBE_MACHINE_NAME:-$(hostname 2>/dev/null || true)}"
+
+# Keeps only characters that are safe inside a JSON string and are an address or a name.
+clean() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._: -' | cut -c1-63; }
+
+# Builds the JSON body of a report: the public IP, and best effort what this probe knows about the machine it is on
+# and the way out (local address, default gateway and interface, and the hops of a traceroute). Anything that cannot
+# be found is left out; the platform ignores what it does not recognise, so this never stops a report.
+report_body() {
+  public_ip="$1"
+  name="$(clean "$PROBE_MACHINE_NAME")"
+  routeline="$(ip -4 route get "$ROUTE_TARGET" 2>/dev/null | head -n 1 || true)"
+  local_ip="$(clean "$(echo "$routeline" | sed -n 's/.* src \([0-9.]*\).*/\1/p')")"
+  iface="$(clean "$(echo "$routeline" | sed -n 's/.* dev \([^ ]*\).*/\1/p')")"
+  gateway="$(clean "$(echo "$routeline" | sed -n 's/.* via \([0-9.]*\).*/\1/p')")"
+  if [ -z "$gateway" ]; then
+    gateway="$(clean "$(ip -4 route show default 2>/dev/null | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -n 1)")"
+  fi
+
+  machine=""
+  for pair in "name:$name" "localIp:$local_ip" "gateway:$gateway" "interface:$iface"; do
+    key="${pair%%:*}"
+    val="${pair#*:}"
+    [ -n "$val" ] && machine="${machine:+$machine,}\"$key\":\"$val\""
+  done
+
+  route=""
+  if [ "$ROUTE_TRACE" != "off" ]; then
+    # One hop per line: `  1  192.168.1.1  0.456 ms` or `  2  *` — the first number, then an address or a star, then a time.
+    route="$(traceroute -n -m "$ROUTE_MAX_HOPS" -w 1 -q 1 "$ROUTE_TARGET" 2>/dev/null | awk '
+      $1 ~ /^[0-9]+$/ {
+        addr = ($2 ~ /^[0-9.]+$/ || $2 ~ /:/) ? "\"" $2 "\"" : "null"
+        rtt = ""
+        for (i = 3; i <= NF; i++) if ($i == "ms" && $(i-1) ~ /^[0-9.]+$/) { rtt = ",\"rttMs\":" $(i-1); break }
+        printf "%s{\"hop\":%d,\"address\":%s%s}", (n++ ? "," : ""), $1, addr, (addr == "null" ? "" : rtt)
+      }' || true)"
+  fi
+
+  printf '{"ip":"%s"' "$public_ip"
+  [ -n "$machine" ] && printf ',"machine":{%s}' "$machine"
+  [ -n "$route" ] && printf ',"route":[%s]' "$route"
+  printf '}'
+}
+
 # A persisted token (from a past self-heal) normally beats the
 # DYNDNS_UPDATE_TOKEN baked into this container's env — it's the newer of
 # the two. The exception: an operator who redeploys with a *different*
@@ -119,6 +169,7 @@ while true; do
   elif [ -z "$update_token" ]; then
     log "no update token available — check DYNDNS_UPDATE_TOKEN/DYNDNS_BOOTSTRAP_TOKEN" >&2
   else
+    body="$(report_body "$ip")"
     # Deliberately no -f here: with -f, curl still writes the -w status via
     # this same stdout stream on an HTTP error response *and* returns
     # non-zero, which would also trigger the `|| echo "000"` fallback below
@@ -130,7 +181,7 @@ while true; do
       -H "Authorization: Bearer $update_token" \
       -H "X-Probe-Version: $PROBE_VERSION" \
       -H 'content-type: application/json' \
-      -d "{\"ip\":\"$ip\"}" \
+      -d "$body" \
       "$NUIT_CLOUD_API_URL/api/dyndns-probes/$DYNDNS_PROBE_NAME/report-ip" 2>/dev/null || echo "000")"
 
     # A 401 gets exactly one self-heal attempt per loop iteration — if the
@@ -145,7 +196,7 @@ while true; do
           -H "Authorization: Bearer $update_token" \
           -H "X-Probe-Version: $PROBE_VERSION" \
           -H 'content-type: application/json' \
-          -d "{\"ip\":\"$ip\"}" \
+          -d "$body" \
           "$NUIT_CLOUD_API_URL/api/dyndns-probes/$DYNDNS_PROBE_NAME/report-ip" 2>/dev/null || echo "000")"
       else
         log "self-heal unavailable or failed — check DYNDNS_BOOTSTRAP_TOKEN, or rotate a token in the portal" >&2
