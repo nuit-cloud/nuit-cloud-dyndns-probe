@@ -1,7 +1,7 @@
 # nuit-cloud dyndns probe
 
 A small, standalone container that detects its host's current public IP and
-reports it to a [nuit-cloud](https://github.com/mgjoyce/nuit-cloud) deployment on a loop, as one
+reports it to a [nuit-cloud](https://github.com/nuit-cloud/nuit-cloud) deployment on a loop, as one
 named probe — the client side of nuit-cloud's dynamic DNS capability. It knows nothing about Postgres,
 Auth0, or any other part of the platform: just one probe name, its
 credentials, and a URL to POST to. Every hostname assigned to that probe in
@@ -31,7 +31,7 @@ docker run -d --name dyndns-probe \
   -e DYNDNS_BOOTSTRAP_TOKEN=<the bootstrap token from registration> \
   -v dyndns-probe-data:/data \
   --restart unless-stopped \
-  ghcr.io/mgjoyce/dyndns-probe:latest
+  ghcr.io/nuit-cloud/dyndns-probe:latest
 ```
 
 The `-v dyndns-probe-data:/data` mount matters: it's where a self-healed
@@ -43,7 +43,7 @@ takes over again.
 
 ## Images
 
-Published to `ghcr.io/mgjoyce/dyndns-probe` for `linux/amd64` and `linux/arm64`: `latest` follows `main`,
+Published to `ghcr.io/nuit-cloud/dyndns-probe` for `linux/amd64` and `linux/arm64`: `latest` follows `main`,
 `vX.Y.Z` tags are releases, `sha-<short>` pins a commit. The image holds a shell script and curl and no secret. To build it
 yourself: `docker build -t nuit-cloud-dyndns-probe .`.
 
